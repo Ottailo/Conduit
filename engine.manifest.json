@@ -1,0 +1,41 @@
+{
+  "name": "Conduit",
+  "version": "1.1.0",
+  "description": "Schema/contract validator, DAG cycle/orphan/idempotency linter, multi-agent handoff/prompt-contract linter, and OSS license compatibility checker.",
+  "runtime": "python",
+  "entrypoint": "conduit.py",
+  "testCmd": "python -m unittest",
+  "personal_use": true,
+  "pinnedSources": [
+    {
+      "name": "langgraph",
+      "repo": "Repos/langgraph",
+      "sha": "377adc220d6aacf38366ba64dbe34a67c7cc9210",
+      "license": "MIT"
+    },
+    {
+      "name": "crewAI",
+      "repo": "Repos/crewAI",
+      "sha": "7122963e4f05905a6c9581f8669830f362b4c5a6",
+      "license": "MIT"
+    },
+    {
+      "name": "OmniRoute",
+      "repo": "Repos/OmniRoute",
+      "sha": "332e93b95be914b8258ff96f3514ee60b7788c4e",
+      "license": "MIT"
+    },
+    {
+      "name": "GitNexus",
+      "repo": "Repos/GitNexus",
+      "sha": "61787415e782bce5530821d66a8c7cd093485f94",
+      "license": "PolyForm-Noncommercial-1.0.0"
+    },
+    {
+      "name": "skala-io-legal-skills",
+      "repo": "Repos/skala-io-legal-skills",
+      "sha": "c016257712ff294ab8a9fcfcc1a993a1f82f7199",
+      "license": "Apache-2.0"
+    }
+  ]
+}
