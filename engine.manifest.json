@@ -36,6 +36,12 @@
       "repo": "Repos/skala-io-legal-skills",
       "sha": "c016257712ff294ab8a9fcfcc1a993a1f82f7199",
       "license": "Apache-2.0"
+    },
+    {
+      "name": "n8n",
+      "repo": "Repos/n8n",
+      "sha": "d4ce3606fc7cfb8e724ad620eca9a79bc9812590",
+      "license": "Sustainable-Use-1.0"
     }
   ]
 }

@@ -10,6 +10,7 @@ import sys
 from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 # --- JSON Schema Validator ---
 
@@ -143,18 +144,23 @@ def validate_contract(contract: dict[str, Any]) -> list[str]:
                 },
             },
             "idempotent": {"type": "boolean"},
+            "effect": {"type": "string", "enum": ["read", "write"]},
+            "destructive": {"type": "boolean"},
             "maxRetries": {"type": "integer", "minimum": 0, "maximum": 10},
         },
     }
-    return validate_instance(contract, contract_schema)
+    errs = validate_instance(contract, contract_schema)
+    if (contract.get("maxRetries") or 0) > 0 and contract.get("effect") != "read" and contract.get("idempotent") is not True:
+        errs.append("$.maxRetries: non-read tool with maxRetries > 0 must declare idempotent: true")
+    return errs
 
 
 # --- DAG Linter ---
 
-def _parse_dag(raw: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, str]], list[str]]:
-    """Normalize {nodes, edges} or adjacency-list DAG into (nodes_by_id, edges, parse_errors)."""
+def _parse_dag(raw: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[tuple[str, str, bool]], list[str]]:
+    """Normalize {nodes, edges} or adjacency-list DAG into (nodes_by_id, (src, dst, is_back_edge), parse_errors)."""
     nodes: dict[str, dict[str, Any]] = {}
-    edges: list[tuple[str, str]] = []
+    edges: list[tuple[str, str, bool]] = []
     errors: list[str] = []
 
     if "nodes" in raw:
@@ -168,11 +174,11 @@ def _parse_dag(raw: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[tup
                 errors.append(f"Invalid node entry: {item!r}")
         for edge in raw.get("edges", []):
             if isinstance(edge, (list, tuple)) and len(edge) == 2:
-                edges.append((str(edge[0]), str(edge[1])))
+                edges.append((str(edge[0]), str(edge[1]), False))
             elif isinstance(edge, dict) and "from" in edge and "to" in edge:
-                edges.append((str(edge["from"]), str(edge["to"])))
+                edges.append((str(edge["from"]), str(edge["to"]), bool(edge.get("isBackEdge"))))
             elif isinstance(edge, dict) and "source" in edge and "target" in edge:
-                edges.append((str(edge["source"]), str(edge["target"])))
+                edges.append((str(edge["source"]), str(edge["target"]), bool(edge.get("isBackEdge"))))
             else:
                 errors.append(f"Invalid edge entry: {edge!r}")
     else:
@@ -180,31 +186,39 @@ def _parse_dag(raw: dict[str, Any]) -> tuple[dict[str, dict[str, Any]], list[tup
             nodes[str(src)] = {"id": str(src)}
             if isinstance(targets, list):
                 for dst in targets:
-                    edges.append((str(src), str(dst)))
+                    edges.append((str(src), str(dst), False))
                     nodes.setdefault(str(dst), {"id": str(dst)})
     return nodes, edges, errors
 
 
 def lint_dag(raw: dict[str, Any], require_idempotency: bool = True) -> dict[str, Any]:
-    """Check DAG for cycles, orphan/dangling nodes, and idempotency/retry bounds."""
+    """Check DAG for cycles, unreachable-predecessor deadlocks, duplicate edges, and idempotency/retry bounds."""
     nodes, edges, errors = _parse_dag(raw)
     warnings: list[str] = []
 
     adj: dict[str, list[str]] = defaultdict(list)
     in_deg: dict[str, int] = {nid: 0 for nid in nodes}
+    orig_in: dict[str, int] = {nid: 0 for nid in nodes}
     out_deg: dict[str, int] = {nid: 0 for nid in nodes}
+    seen_edges: set[tuple[str, str, bool]] = set()
 
-    for src, dst in edges:
+    for src, dst, is_back_edge in edges:
         if src not in nodes:
             errors.append(f"Dangling edge source '{src}' not declared in nodes")
         if dst not in nodes:
             errors.append(f"Dangling edge target '{dst}' not declared in nodes")
+        if (src, dst, is_back_edge) in seen_edges:
+            errors.append(f"Duplicate edge '{src}' -> '{dst}'")
+            continue
+        seen_edges.add((src, dst, is_back_edge))
         if src in nodes and dst in nodes:
-            adj[src].append(dst)
             out_deg[src] += 1
-            in_deg[dst] += 1
+            orig_in[dst] += 1
+            if not is_back_edge:
+                adj[src].append(dst)
+                in_deg[dst] += 1
 
-    # Kahn's topological sort to detect cycles
+    # Kahn's topological sort on forward edges to detect cycles
     queue = deque([nid for nid, deg in in_deg.items() if deg == 0])
     visited_count = 0
     while queue:
@@ -221,27 +235,44 @@ def lint_dag(raw: dict[str, Any], require_idempotency: bool = True) -> dict[str,
 
     # Orphan check (isolated nodes in a multi-node graph)
     if len(nodes) > 1:
-        orig_in = {nid: 0 for nid in nodes}
-        for src, dst in edges:
-            if src in nodes and dst in nodes:
-                orig_in[dst] += 1
         for nid in sorted(nodes):
             if orig_in[nid] == 0 and out_deg[nid] == 0:
                 errors.append(f"Orphan node '{nid}' has no incoming or outgoing edges")
 
-    # Idempotency & bounded retry checks on mutating/side-effect nodes
+    # Trigger reachability & unreachable-predecessor deadlock check (n8n pattern)
+    explicit_triggers = [nid for nid, meta in nodes.items() if meta.get("trigger") or str(meta.get("type", "")).lower() == "trigger"]
+    if explicit_triggers and len(nodes) > 1:
+        reachable: set[str] = set(explicit_triggers)
+        bfs = deque(explicit_triggers)
+        while bfs:
+            cur = bfs.popleft()
+            for nxt in adj[cur]:
+                if nxt not in reachable:
+                    reachable.add(nxt)
+                    bfs.append(nxt)
+        for src, dst, _ in edges:
+            if dst in reachable and src not in reachable:
+                errors.append(f"Deadlock edge '{src}' -> '{dst}': reachable node depends on unreachable predecessor")
+        for nid in sorted(set(nodes) - reachable):
+            if orig_in[nid] > 0 or out_deg[nid] > 0:
+                errors.append(f"Unreachable node '{nid}' is disconnected from trigger entrypoints")
+
+    # Restrictive-wins idempotency & bounded retry checks
     side_effect_types = {"webhook", "queue", "http", "db", "tool", "mutation", "email", "payment"}
     for nid, meta in sorted(nodes.items()):
         ntype = str(meta.get("type", "")).lower()
-        is_mutating = bool(meta.get("mutating")) or ntype in side_effect_types
-        if require_idempotency and is_mutating:
-            has_idem = bool(meta.get("idempotent")) or bool(meta.get("idempotency_key"))
-            if not has_idem:
-                errors.append(f"Node '{nid}' (type={ntype or 'mutating'}) lacks idempotent=true or idempotency_key")
+        effect = str(meta.get("effect", "")).lower()
+        is_mutating = bool(meta.get("mutating")) or ntype in side_effect_types or effect == "write"
+        has_idem = bool(meta.get("idempotent")) or bool(meta.get("idempotency_key"))
+        if require_idempotency and is_mutating and not has_idem:
+            errors.append(f"Node '{nid}' (type={ntype or 'mutating'}) lacks idempotent=true or idempotency_key")
         if "max_retries" in meta and (not isinstance(meta["max_retries"], int) or meta["max_retries"] < 0):
             errors.append(f"Node '{nid}' has invalid max_retries={meta['max_retries']!r}")
-        if meta.get("retry") and "max_retries" not in meta:
-            warnings.append(f"Node '{nid}' enables retry without bounded max_retries")
+        if meta.get("retry"):
+            if "max_retries" not in meta:
+                warnings.append(f"Node '{nid}' enables retry without bounded max_retries")
+            if effect != "read" and not has_idem:
+                errors.append(f"Node '{nid}' enables retry without effect='read' or idempotent/idempotency_key")
 
     return {
         "ok": len(errors) == 0,
@@ -364,7 +395,28 @@ def lint_handoff(
             if not (untrusted_data.get("isolated") or untrusted_data.get("sanitized") or untrusted_data.get("delimiter")):
                 errors.append("untrusted_data block must declare 'isolated: true', 'sanitized: true', or 'delimiter'")
 
-    # 5. No raw-output bloat
+    # 5. Domain allowlist & forwarded credential-header hygiene (n8n boundary pattern)
+    target_url = contract.get("target_url", contract.get("url"))
+    allowed_domains = contract.get("allowed_domains")
+    if isinstance(target_url, str) and target_url.strip():
+        if "\\" in target_url or "%" in urlparse(target_url).netloc or "@" in urlparse(target_url).netloc:
+            errors.append(f"Unsafe target_url '{target_url}': contains backslash, percent-encoding, or embedded credentials")
+        elif isinstance(allowed_domains, list) and allowed_domains:
+            host = (urlparse(target_url).hostname or "").lower()
+            matched = any(
+                host == d.lower() or (d.startswith("*.") and host.endswith("." + d[2:].lower()))
+                for d in allowed_domains if isinstance(d, str)
+            )
+            if not matched:
+                errors.append(f"target_url host '{host}' is not in allowed_domains")
+
+    headers = contract.get("headers")
+    if isinstance(headers, dict):
+        leaked = [k for k in headers if str(k).lower() in {"authorization", "cookie", "set-cookie", "x-api-key"}]
+        if leaked:
+            errors.append(f"Sensitive auth headers forwarded in handoff contract: {', '.join(sorted(leaked))}")
+
+    # 6. No raw-output bloat
     serialized_bytes = len(json.dumps(contract, ensure_ascii=False).encode("utf-8"))
     if serialized_bytes > max_payload_bytes:
         errors.append(f"Handoff payload size {serialized_bytes} bytes exceeds budget {max_payload_bytes} bytes")

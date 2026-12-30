@@ -161,6 +161,53 @@ You should edit files and commit and push.
             pf.write_text(bad_prompt, encoding="utf-8")
             self.assertEqual(conduit.main(["prompt-lint", str(pf)]), 1)
 
+    def test_n8n_dag_deadlock_backedge_retry_and_handoff_domain_checks(self) -> None:
+        # Trigger-closure deadlock & duplicate edge
+        deadlock_dag = {
+            "nodes": [
+                {"id": "trig", "trigger": True},
+                {"id": "dead_branch"},
+                {"id": "join", "effect": "read", "retry": True},
+            ],
+            "edges": [
+                ["trig", "join"],
+                ["dead_branch", "join"],
+                ["trig", "join"],
+            ],
+        }
+        res_dl = conduit.lint_dag(deadlock_dag)
+        self.assertFalse(res_dl["ok"])
+        self.assertTrue(any("Duplicate edge" in e for e in res_dl["errors"]))
+        self.assertTrue(any("Deadlock edge" in e for e in res_dl["errors"]))
+
+        # Bounded loop with explicit isBackEdge passes
+        loop_dag = {
+            "nodes": [
+                {"id": "trig", "trigger": True},
+                {"id": "step", "effect": "read", "retry": True, "max_retries": 2},
+            ],
+            "edges": [
+                {"from": "trig", "to": "step"},
+                {"from": "step", "to": "step", "isBackEdge": True},
+            ],
+        }
+        self.assertTrue(conduit.lint_dag(loop_dag)["ok"])
+
+        # Handoff domain allowlist + auth header leak
+        bad_handoff = {
+            "max_retries": 2,
+            "idempotency_key": "k-1",
+            "timeout_ms": 5000,
+            "trust_boundary": {"isolated": True},
+            "target_url": "https://evil.example.org/hook",
+            "allowed_domains": ["*.trusted.com"],
+            "headers": {"Authorization": "Bearer secret"},
+        }
+        res_hf = conduit.lint_handoff(bad_handoff)
+        self.assertFalse(res_hf["ok"])
+        self.assertTrue(any("allowed_domains" in e for e in res_hf["errors"]))
+        self.assertTrue(any("Sensitive auth headers" in e for e in res_hf["errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()
