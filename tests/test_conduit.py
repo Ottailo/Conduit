@@ -1,4 +1,4 @@
-"""Unit tests for suite/Conduit CLI."""
+"""Unit tests for Conduit CLI."""
 
 import json
 import subprocess
