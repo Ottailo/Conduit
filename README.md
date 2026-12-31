@@ -1,8 +1,4 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Conduit Agent Studio Banner" width="100%" />
-</p>
-
-<p align="center">
   <img src="https://img.shields.io/badge/version-2.0.0-f59e0b?style=flat-square" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/tier-build--studio-fbbf24?style=flat-square" alt="Build Studio" />
   <img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" />
