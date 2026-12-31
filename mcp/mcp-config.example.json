@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "conduit-starter": {
+      "command": "python",
+      "args": ["templates/mcp-server/stdio_server.py"]
+    }
+  },
+  "_notes": [
+    "Optional code-graph MCP: GitNexus (PolyForm-Noncommercial-1.0.0 — non-commercial only)."
+  ]
+}

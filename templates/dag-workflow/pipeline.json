@@ -1,0 +1,11 @@
+{
+  "nodes": [
+    { "id": "ingest", "kind": "read", "idempotency_key": "ingest-v1" },
+    { "id": "transform", "kind": "pure", "idempotency_key": "transform-v1" },
+    { "id": "publish", "kind": "write", "idempotency_key": "publish-v1" }
+  ],
+  "edges": [
+    { "from": "ingest", "to": "transform" },
+    { "from": "transform", "to": "publish" }
+  ]
+}

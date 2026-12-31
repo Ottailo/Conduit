@@ -440,6 +440,55 @@ def lint_handoff(
     }
 
 
+def lint_triage_contract(payload: dict[str, Any]) -> dict[str, Any]:
+    """Validate a PostHog/telemetry -> GitHub issue -> Slack engineering triage contract."""
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return {"ok": False, "errors": ["Triage contract must be a JSON object"], "checks": {}}
+
+    source = payload.get("source")
+    if not isinstance(source, str) or not source.strip():
+        errors.append("Missing non-empty telemetry 'source' (e.g. 'posthog')")
+
+    error_id = payload.get("error_id") or payload.get("event_id")
+    if not isinstance(error_id, str) or not error_id.strip():
+        errors.append("Missing non-empty 'error_id' or 'event_id'")
+
+    if payload.get("hard_error") is not True:
+        errors.append("Triage contract must set 'hard_error: true' (no silent fallbacks)")
+
+    issue = payload.get("github_issue")
+    if not isinstance(issue, dict):
+        errors.append("Missing 'github_issue' object")
+    else:
+        if not isinstance(issue.get("repo"), str) or "/" not in issue["repo"]:
+            errors.append("github_issue.repo must be 'owner/repo'")
+        if not isinstance(issue.get("title"), str) or not issue["title"].strip():
+            errors.append("github_issue.title must be non-empty")
+        if not issue.get("issue_url") and not isinstance(issue.get("issue_number"), int):
+            errors.append("github_issue must include 'issue_url' or integer 'issue_number'")
+
+    summary = payload.get("investigation_summary") or payload.get("root_cause")
+    if not isinstance(summary, str) or not summary.strip():
+        errors.append("Missing non-empty 'investigation_summary' or 'root_cause'")
+
+    channel = payload.get("slack_channel") or payload.get("notification_channel")
+    if not isinstance(channel, str) or not channel.strip():
+        errors.append("Missing non-empty 'slack_channel' or 'notification_channel'")
+
+    return {
+        "ok": len(errors) == 0,
+        "errors": errors,
+        "checks": {
+            "telemetry_source": not any("source" in e or "error_id" in e for e in errors),
+            "hard_error": not any("hard_error" in e for e in errors),
+            "github_issue": not any("github_issue" in e for e in errors),
+            "investigation_summary": not any("investigation_summary" in e for e in errors),
+            "slack_notification": not any("slack_channel" in e for e in errors),
+        },
+    }
+
+
 # --- Prompt Contract Linter ---
 
 _CONTRADICTION_PAIRS: list[tuple[str, str, str]] = [
@@ -636,6 +685,9 @@ def main(argv: list[str] | None = None) -> int:
     p_prompt = sub.add_parser("prompt-lint", help="Validate Markdown prompt contract")
     p_prompt.add_argument("prompt", type=Path, help="Path to Markdown prompt file")
 
+    p_triage = sub.add_parser("triage-lint", help="Validate telemetry-to-GitHub-issue-to-Slack triage contract JSON")
+    p_triage.add_argument("triage", type=Path, help="Path to triage contract JSON file")
+
     args = parser.parse_args(argv)
 
     if args.command == "validate-schema":
@@ -687,6 +739,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "prompt-lint":
         text = args.prompt.read_text(encoding="utf-8")
         res = lint_prompt(text, source_name=str(args.prompt))
+        print(json.dumps(res, indent=2))
+        return 0 if res["ok"] else 1
+
+    if args.command == "triage-lint":
+        raw = _load_json(args.triage)
+        res = lint_triage_contract(raw)
         print(json.dumps(res, indent=2))
         return 0 if res["ok"] else 1
 

@@ -1,6 +1,8 @@
 """Unit tests for suite/Conduit CLI."""
 
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -207,6 +209,45 @@ You should edit files and commit and push.
         self.assertFalse(res_hf["ok"])
         self.assertTrue(any("allowed_domains" in e for e in res_hf["errors"]))
         self.assertTrue(any("Sensitive auth headers" in e for e in res_hf["errors"]))
+
+    def test_triage_lint_posthog_github_slack(self) -> None:
+        good_triage = {
+            "source": "posthog",
+            "event_id": "evt_01JXYZ",
+            "hard_error": True,
+            "github_issue": {
+                "repo": "ottailo/demo-service",
+                "title": "Hard error in quote comparator",
+                "issue_number": 42,
+            },
+            "investigation_summary": "Null carrier response threw explicit ValueError instead of fallback.",
+            "slack_channel": "#eng-triage",
+        }
+        res_ok = conduit.lint_triage_contract(good_triage)
+        self.assertTrue(res_ok["ok"], res_ok)
+        self.assertTrue(all(res_ok["checks"].values()))
+
+        bad_triage = {"source": "posthog", "hard_error": False}
+        res_bad = conduit.lint_triage_contract(bad_triage)
+        self.assertFalse(res_bad["ok"])
+        self.assertFalse(res_bad["checks"]["hard_error"])
+        self.assertFalse(res_bad["checks"]["github_issue"])
+        self.assertFalse(res_bad["checks"]["slack_notification"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tf = Path(tmp) / "triage.json"
+            tf.write_text(json.dumps(good_triage), encoding="utf-8")
+            self.assertEqual(conduit.main(["triage-lint", str(tf)]), 0)
+            tf.write_text(json.dumps(bad_triage), encoding="utf-8")
+            self.assertEqual(conduit.main(["triage-lint", str(tf)]), 1)
+
+    def test_studio_installer_check_json(self) -> None:
+        install_py = Path(__file__).resolve().parents[1] / "setup" / "install.py"
+        proc = subprocess.run([sys.executable, str(install_py), "--check", "--json"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertEqual(payload["studio"], "Conduit")
+        self.assertIn("core", payload["profiles"])
 
 
 if __name__ == "__main__":

@@ -1,7 +1,9 @@
 {
   "name": "Conduit",
-  "version": "1.1.0",
-  "description": "Schema/contract validator, DAG cycle/orphan/idempotency linter, multi-agent handoff/prompt-contract linter, and OSS license compatibility checker.",
+  "version": "2.0.0",
+  "studioTier": "build",
+  "maxSourceFiles": 45,
+  "description": "AI agents, MCP server, and workflow orchestration studio with stdio MCP/DAG/prompt-contract templates and deterministic schema, cycle/idempotency, handoff, and OSS license gates.",
   "runtime": "python",
   "entrypoint": "conduit.py",
   "testCmd": "python -m unittest",

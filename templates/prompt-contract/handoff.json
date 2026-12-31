@@ -1,0 +1,13 @@
+{
+  "agent_id": "orchestrator-v1",
+  "handoff_to": "verifier-v1",
+  "task_id": "task-001",
+  "step": "verify-output",
+  "status": "ready",
+  "idempotency_key": "handoff-task-001-v1",
+  "max_retries": 2,
+  "timeout_ms": 15000,
+  "trust_boundary": "untrusted_isolated",
+  "inputs": { "artifact": "out/report.json" },
+  "outputs": { "verified": true }
+}
